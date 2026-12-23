@@ -10,10 +10,15 @@ services:
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgresql://gocart:gocart_secret@postgres:5432/gocart_db?schema=public
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-jade_chamber_local_dev_jwt_secret}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:-jade_chamber_dev_admin_key}
       - NEXT_PUBLIC_APP_VERSION=v1.0.0
       - NEXT_PUBLIC_ENV=production
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - gocart-network
@@ -38,6 +43,23 @@ services:
     networks:
       - gocart-network
 
+  redis:
+    image: redis:7.2-alpine
+    container_name: gocart-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru --save 60 1
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - gocart-network
+
   adminer:
     image: adminer:latest
     container_name: gocart-adminer
@@ -51,6 +73,8 @@ services:
 
 volumes:
   postgres_data:
+    driver: local
+  redis_data:
     driver: local
 
 networks:

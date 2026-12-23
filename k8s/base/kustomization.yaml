@@ -4,8 +4,10 @@ kind: Kustomization
 resources:
   - rollout.yaml
   - service.yaml
+  - redis.yaml
   - configmap.yaml
   - analysis-template.yaml
+  - servicemonitor.yaml
   - ingress.yaml
 
 commonLabels:

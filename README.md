@@ -63,15 +63,15 @@
 |---------|---------------|----------|
 | **Declarative GitOps** | Pull-based continuous sync via ArgoCD with automated self-healing and drift detection | ArgoCD, GitOps, Kubernetes |
 | **Progressive Canary Delivery** | Argo Rollouts with automated traffic shifting (10% → 30% → 100%) and instant rollback | Canary, Argo Rollouts, Traffic Management |
-| **Metric-Driven Analysis** | Real-time Prometheus `AnalysisTemplate` monitoring HTTP success rate and p95 latency | Prometheus, SLO, Automated Rollback |
-| **Distributed Caching** | Redis Cache-Aside pattern with TTL invalidation on mutations and graceful in-memory fallback | Redis, Cache-Aside, Performance |
+| **Metric-Driven Analysis** | Real-time Prometheus `AnalysisTemplate` monitoring live `http_requests_total` success rate and `http_request_duration_seconds` p95 latency | Prometheus, SLO, Automated Rollback |
+| **Distributed Caching** | Redis Cache-Aside over TCP (RESP2) with `SCAN` invalidation, LRU eviction, and graceful in-memory fallback | Redis, Cache-Aside, Performance |
 | **Relational Data Modeling** | PostgreSQL 16 schema mapped via Prisma ORM for vendors, products, addresses, and orders | PostgreSQL, Prisma ORM, Relational DB |
 | **Zero-Downtime Migrations** | Automated database migrations executed via Kubernetes `initContainer` before pod promotion | Database Migrations, Zero-Downtime, K8s |
-| **Shift-Left DevSecOps** | 5-stage pipeline: SAST (Semgrep), SCA (Trivy FS), Secrets (Gitleaks), IaC (Checkov), Container CVE (Trivy) | DevSecOps, Trivy, Semgrep, Checkov |
+| **Shift-Left DevSecOps** | 5-stage hard-fail pipeline: SAST (Semgrep), SCA (Trivy FS), Secrets (Gitleaks), IaC (Checkov), Container CVE (Trivy) | DevSecOps, Trivy, Semgrep, Checkov |
 | **Non-Root Hardened Containers** | Multi-stage Alpine Docker build with unprivileged runtime user (UID 1001) for CIS compliance | Docker, CIS Benchmark, Container Hardening |
 | **Environment Overlays** | Declarative Kustomize overlays for staging and production environments (`base`, `staging`, `prod`) | Kustomize, Multi-Environment, Infrastructure |
 | **Observability & RED Metrics** | Custom Prometheus exposition endpoint (`/api/metrics`) exposing cache hit/miss and HTTP counters | Prometheus, RED Metrics, SRE |
-| **Health Probes & Telemetry** | `/api/health` providing database connectivity checks, memory footprint, uptime, and pod metadata | Health Probes, Liveness, Readiness |
+| **Health Probes & Telemetry** | `/api/health` (plus `?probe=readiness` returning `503` on DB loss) probing PostgreSQL + Redis latency and pod metadata | Health Probes, Liveness, Readiness |
 | **Multi-Vendor Storefront** | Next.js 15 App Router with vendor dashboards, catalog search, cart operations, and INR pricing | Next.js 15, React 19, E-Commerce |
 
 ---
@@ -143,12 +143,13 @@ npm run dev
 
 | Method | Endpoint | Auth | Rate Limit | Description |
 |--------|----------|------|-----------|-------------|
-| `GET` | `/api/health` | — | — | Health probe, DB latency, memory & pod telemetry |
-| `GET` | `/api/metrics` | — | — | Prometheus RED metrics & cache hit/miss exposition |
+| `POST` | `/api/auth/token` | — | — | Issue HS256 JWT + HttpOnly cookie for seller/admin access |
+| `GET` | `/api/health` | — | — | Health probe (`?probe=readiness` for K8s), DB + Redis latency & pod telemetry |
+| `GET` | `/api/metrics` | — | — | Live Prometheus RED metrics (`http_requests_total`, latency histogram) & cache stats |
 | `GET` | `/api/products` | — | — | List products with Redis Cache-Aside & category filter |
-| `POST` | `/api/products` | — | — | Create product and invalidate Redis cache |
-| `PUT` | `/api/products` | — | — | Update product details and purge cached keys |
-| `DELETE` | `/api/products?id=` | — | — | Delete product and clean cached records |
+| `POST` | `/api/products` | Bearer JWT / API Key | — | Create product (fails closed with `503` on DB error) and invalidate Redis cache |
+| `PUT` | `/api/products` | Bearer JWT / API Key | — | Update product details (owner/admin RBAC) and purge cached keys |
+| `DELETE` | `/api/products?id=` | Bearer JWT / API Key | — | Delete product (transactional cleanup) and clean cached records |
 | `GET` | `/api/orders` | — | — | Fetch customer and store orders |
 | `POST` | `/api/orders` | — | — | Create order transaction and line items |
 
@@ -157,13 +158,15 @@ npm run dev
 ## Observability
 
 ### Prometheus Metrics (`/api/metrics`)
-- `gocart_http_requests_total` — Request count partitioned by HTTP status code
-- `gocart_redis_cache_hits_total` — Total Redis cache hits (Cache-Aside pattern)
-- `gocart_redis_cache_misses_total` — Total Redis cache misses requiring database query
-- `gocart_active_products_total` — Total listed products in the database
-- `gocart_active_vendors_total` — Count of verified active storefronts
-- `gocart_orders_processed_total` — Total completed order transactions
+- `http_requests_total` — Live per-route HTTP request counter partitioned by method, route, and status
+- `http_request_duration_seconds_bucket` — Request latency histogram (`5ms`–`5s`) for canary p95 evaluation
+- `gocart_redis_cache_hits_total` / `gocart_redis_cache_misses_total` — Cache-Aside hit/miss telemetry
+- `gocart_db_up` / `gocart_redis_up` — Live PostgreSQL and Redis dependency gauges
+- `gocart_active_products_total` / `gocart_active_vendors_total` / `gocart_orders_processed_total` — Domain inventory & order gauges
 - `nodejs_heap_used_bytes` — Node.js runtime process heap memory consumption
+
+### Technical & Cloud Support Runbook
+See [SUPPORT_RUNBOOK.md](./SUPPORT_RUNBOOK.md) for `401`/`403`/`503` API triage, canary `AnalysisRun` debugging, `initContainer` migration checks, and Redis fallback diagnostics.
 
 ### Canary Analysis Rules (`k8s/base/analysis-template.yaml`)
 - `SuccessRate` — HTTP success rate >= 99% evaluated over rolling observation intervals

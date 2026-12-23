@@ -4,7 +4,7 @@ metadata:
   name: gocart-app
   labels:
     app.kubernetes.io/name: gocart
-    app.kubernetes.io/part-of: gocart-platform
+    app.kubernetes.io/part-of: jade-chamber
 spec:
   replicas: 3
   revisionHistoryLimit: 5
@@ -15,15 +15,23 @@ spec:
     metadata:
       labels:
         app: gocart
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+        prometheus.io/path: "/api/metrics"
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001
         runAsGroup: 1001
         fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: db-migrate
-          image: ghcr.io/upanta-create/jade-chamber:latest
+          image: ghcr.io/upanta-create/jade-chamber:v1.0.0
+          imagePullPolicy: IfNotPresent
           command: ["npx", "prisma", "migrate", "deploy"]
           envFrom:
             - configMapRef:
@@ -32,10 +40,13 @@ spec:
                 name: gocart-secrets
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
           resources:
             requests:
               cpu: 100m
@@ -45,7 +56,7 @@ spec:
               memory: 256Mi
       containers:
         - name: gocart
-          image: ghcr.io/upanta-create/jade-chamber:latest
+          image: ghcr.io/upanta-create/jade-chamber:v1.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -58,10 +69,15 @@ spec:
                 name: gocart-secrets
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: tmp-volume
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
           resources:
             requests:
               cpu: 200m
@@ -79,31 +95,32 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /api/health
+              path: /api/health?probe=readiness
               port: 3000
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 2
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
   strategy:
     canary:
-      # Stable and Preview services allow testing traffic before promotion
       stableService: gocart-active
       canaryService: gocart-preview
       maxSurge: "25%"
       maxUnavailable: 0
       steps:
-        # Step 1: Shift 10% traffic to Canary replica
         - setWeight: 10
         - pause: { duration: 1m }
-        # Step 2: Run automated metric analysis using Prometheus
         - analysis:
             templates:
               - templateName: gocart-success-rate
             args:
               - name: service-name
                 value: gocart-preview
-        # Step 3: Shift 30% traffic to Canary
         - setWeight: 30
         - pause: { duration: 2m }
         - analysis:
@@ -112,5 +129,4 @@ spec:
             args:
               - name: service-name
                 value: gocart-preview
-        # Step 4: Promote to 100% stable version
         - setWeight: 100

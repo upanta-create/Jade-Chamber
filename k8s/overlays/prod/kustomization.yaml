@@ -12,6 +12,10 @@ patches:
     target:
       kind: Rollout
       name: gocart-app
+  - path: patch-env.yaml
+    target:
+      kind: ConfigMap
+      name: gocart-config
 
 images:
   - name: ghcr.io/upanta-create/jade-chamber

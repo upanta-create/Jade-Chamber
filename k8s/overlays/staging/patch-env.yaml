@@ -4,5 +4,6 @@ metadata:
   name: gocart-config
 data:
   NODE_ENV: "staging"
+  REDIS_URL: "redis://staging-gocart-redis:6379"
   NEXT_PUBLIC_APP_VERSION: "v1.0.0-rc1"
   NEXT_PUBLIC_RELEASE_CHANNEL: "canary"

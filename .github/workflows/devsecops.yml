@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - 'README.md'
+      - 'SUPPORT_RUNBOOK.md'
       - 'docs/**'
       - 'k8s/overlays/**'
   pull_request:
@@ -17,11 +18,11 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: upanta-create/jade-chamber
+  IMAGE_NAME: ${{ github.repository_owner }}/jade-chamber
 
 jobs:
   # =========================================================================
-  # GATE 1 & 2: Lint, SAST & Secret Detection
+  # GATE 1 & 2: Lint, SAST & Secret Detection (Hard Fail Gate)
   # =========================================================================
   sast-and-secrets:
     name: 🔍 SAST & Secret Scanning
@@ -41,8 +42,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Static Code Linting
-        run: npm run lint
+      - name: Generate Prisma Client & Lint
+        run: |
+          npx prisma generate
+          npm run lint
 
       # Gate 2A: Secret Detection with Gitleaks
       - name: Gitleaks Secret Detection
@@ -50,7 +53,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # Gate 2B: SAST Scan with Semgrep (OWASP Top 10)
+      # Gate 2B: SAST Scan with Semgrep (Hard Fail on OWASP / Security Findings)
       - name: Semgrep SAST Scan
         uses: returntocorp/semgrep-action@v1
         with:
@@ -59,10 +62,9 @@ jobs:
             p/owasp-top-ten
             p/javascript
           generateSarif: "1"
-        continue-on-error: true
 
   # =========================================================================
-  # GATE 3 & 4: SCA Dependency & IaC Security Compliance
+  # GATE 3 & 4: SCA Dependency & IaC Security Compliance (Hard Fail Gate)
   # =========================================================================
   sca-and-iac:
     name: 📦 SCA & IaC Security Compliance
@@ -71,15 +73,16 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # Gate 3: Software Composition Analysis (SCA)
+      # Gate 3: Software Composition Analysis (SCA) — Fails on fixable HIGH/CRITICAL CVEs
       - name: Trivy Dependency Vulnerability Scan (SCA)
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: 'fs'
           scan-ref: '.'
           format: 'table'
           severity: 'HIGH,CRITICAL'
-          exit-code: '0' # Set to 1 in strict prod enforcement
+          ignore-unfixed: true
+          exit-code: '1'
 
       # Gate 4: Infrastructure as Code (IaC) Scan (Checkov / CIS Benchmarks)
       - name: Checkov IaC Security & CIS Scan
@@ -89,17 +92,17 @@ jobs:
           framework: 'kubernetes'
           output_format: 'cli,sarif'
           output_file_path: 'console,checkov.sarif'
-          soft_fail: true
+          soft_fail: false
 
   # =========================================================================
-  # GATE 5: Multi-Stage Container Build & CVE Verification
+  # GATE 5: Multi-Stage Container Build & CVE Verification (Hard Fail Gate)
   # =========================================================================
   build-and-container-scan:
     name: 🐳 Container Build & CVE Scan
     needs: [sast-and-secrets, sca-and-iac]
     runs-on: ubuntu-latest
     outputs:
-      image_tag: ${{ steps.meta.outputs.version }}
+      image_tag: ${{ github.sha }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -115,15 +118,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker Metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=sha,format=short,prefix=sha-
-            type=ref,event=branch
-
       - name: Build Container Image Locally
         uses: docker/build-push-action@v5
         with:
@@ -133,14 +127,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Gate 5: Image CVE Scanning before promotion
+      # Gate 5: Image CVE Scanning before registry push (Blocks CRITICAL fixable CVEs)
       - name: Trivy Container Image CVE Scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
           format: 'table'
           severity: 'CRITICAL'
-          exit-code: '0'
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Push Container Image to GHCR
         if: github.event_name != 'pull_request'
@@ -171,7 +166,6 @@ jobs:
       - name: Update Kustomize Staging Image Tag
         run: |
           cd k8s/overlays/staging
-          # Update the newTag field in kustomization.yaml to immutable commit SHA
           sed -i 's/newTag:.*/newTag: "${{ github.sha }}"/' kustomization.yaml
 
       - name: Commit & Push GitOps State Change

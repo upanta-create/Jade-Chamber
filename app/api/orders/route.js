@@ -1,113 +1,100 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-
-const fallbackOrders = [
-  {
-    id: 'ord_sample_01',
-    total: 279.99,
-    status: 'DELIVERED',
-    userId: 'usr_cust_01',
-    storeId: 'str_aurora_01',
-    isPaid: true,
-    paymentMethod: 'STRIPE',
-    createdAt: new Date().toISOString(),
-    store: { name: 'Aurora Tech Boutique' },
-  },
-];
+import { recordHttpMetric } from '@/lib/metrics';
 
 export async function GET(request) {
+  const start = performance.now();
+  const respond = (body, init = {}) => {
+    const status = init.status || 200;
+    recordHttpMetric('GET', '/api/orders', status, (performance.now() - start) / 1000);
+    return NextResponse.json(body, init);
+  };
+
   try {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId');
     const storeId = searchParams.get('storeId');
 
-    try {
-      const where = {};
-      if (userId) where.userId = userId;
-      if (storeId) where.storeId = storeId;
+    const where = {};
+    if (userId) where.userId = userId;
+    if (storeId) where.storeId = storeId;
 
-      const orders = await prisma.order.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          orderItems: {
-            include: { product: true },
-          },
-          address: true,
-          store: {
-            select: { name: true, logo: true },
-          },
+    const orders = await prisma.order.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        orderItems: {
+          include: { product: { select: { id: true, name: true, price: true, images: true } } },
         },
-      });
+        address: true,
+        store: {
+          select: { name: true, logo: true },
+        },
+      },
+    });
 
-      if (orders && orders.length > 0) {
-        return NextResponse.json({ success: true, source: 'postgres', data: orders });
-      }
-    } catch (dbError) {
-      console.warn('Prisma orders query failed, using dummy fallback:', dbError.message);
-    }
-
-    return NextResponse.json({ success: true, source: 'fallback', data: fallbackOrders });
+    return respond({ success: true, source: 'postgres', data: orders });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: 'Failed to fetch orders', details: error.message },
-      { status: 500 }
+    console.error('Prisma orders query failed:', error.message);
+    return respond(
+      { success: false, error: 'Database unavailable while fetching orders', code: 'DB_READ_FAILED' },
+      { status: 503 }
     );
   }
 }
 
 export async function POST(request) {
+  const start = performance.now();
+  const respond = (body, init = {}) => {
+    const status = init.status || 200;
+    recordHttpMetric('POST', '/api/orders', status, (performance.now() - start) / 1000);
+    return NextResponse.json(body, init);
+  };
+
   try {
     const body = await request.json();
-    const { userId, storeId, addressId, total, paymentMethod, items } = body;
+    const { userId, storeId, addressId, total, paymentMethod, items } = body || {};
 
-    if (!userId || !storeId || !addressId || !total) {
-      return NextResponse.json(
-        { success: false, error: 'Missing required order fields' },
+    if (!userId || !storeId || !addressId || !total || !Array.isArray(items) || items.length === 0) {
+      return respond(
+        { success: false, error: 'Missing required order fields (userId, storeId, addressId, total, items)' },
         { status: 400 }
       );
     }
 
-    try {
-      const newOrder = await prisma.order.create({
-        data: {
-          userId,
-          storeId,
-          addressId,
-          total: parseFloat(total),
-          paymentMethod: paymentMethod || 'COD',
-          status: 'ORDER_PLACED',
-          isPaid: paymentMethod === 'STRIPE',
-          orderItems: {
-            create: (items || []).map((item) => ({
-              productId: item.productId,
-              quantity: item.quantity || 1,
-              price: parseFloat(item.price),
-            })),
-          },
-        },
-        include: {
-          orderItems: true,
-        },
-      });
-
-      return NextResponse.json({ success: true, data: newOrder }, { status: 201 });
-    } catch (dbError) {
-      // Mock order response for testing without live DB
-      const mockOrder = {
-        id: `ord_${Date.now()}`,
+    const newOrder = await prisma.order.create({
+      data: {
         userId,
         storeId,
-        total,
+        addressId,
+        total: parseFloat(total),
+        paymentMethod: paymentMethod || 'COD',
         status: 'ORDER_PLACED',
-        createdAt: new Date().toISOString(),
-      };
-      return NextResponse.json({ success: true, mock: true, data: mockOrder }, { status: 201 });
-    }
+        isPaid: paymentMethod === 'STRIPE',
+        orderItems: {
+          create: items.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity || 1,
+            price: parseFloat(item.price),
+          })),
+        },
+      },
+      include: {
+        orderItems: true,
+      },
+    });
+
+    return respond({ success: true, data: newOrder }, { status: 201 });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: 'Failed to process order', details: error.message },
-      { status: 500 }
+    console.error('Order creation failed:', error.message);
+    const isDbErr = error.code?.startsWith?.('P') || error.name?.includes('Prisma');
+    return respond(
+      {
+        success: false,
+        error: isDbErr ? 'Database unavailable — order was not placed' : 'Failed to process order',
+        code: isDbErr ? 'DB_WRITE_FAILED' : 'ORDER_CREATE_FAILED',
+      },
+      { status: isDbErr ? 503 : 500 }
     );
   }
 }

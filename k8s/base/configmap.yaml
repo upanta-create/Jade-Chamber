@@ -7,6 +7,7 @@ metadata:
 data:
   NODE_ENV: "production"
   PORT: "3000"
+  REDIS_URL: "redis://gocart-redis:6379"
   NEXT_PUBLIC_APP_VERSION: "v1.0.0"
   NEXT_PUBLIC_RELEASE_CHANNEL: "stable"
 ---
@@ -19,4 +20,5 @@ metadata:
 type: Opaque
 stringData:
   DATABASE_URL: "postgresql://gocart:gocart_secret@gocart-postgres:5432/gocart_db?schema=public"
-  NEXTAUTH_SECRET: "demo_super_secret_jwt_key_gitops_example"
+  JWT_SECRET: "change_me_via_external_secrets_in_production"
+  NEXTAUTH_SECRET: "change_me_via_external_secrets_in_production"

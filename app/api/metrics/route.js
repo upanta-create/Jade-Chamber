@@ -1,26 +1,39 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getCacheStats } from '@/lib/redis';
+import { getCacheStats, pingRedis } from '@/lib/redis';
+import { renderHttpMetrics } from '@/lib/metrics';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const [productCount, storeCount, orderCount] = await Promise.all([
-      prisma.product.count().catch(() => 8),
-      prisma.store.count().catch(() => 4),
-      prisma.order.count().catch(() => 12),
+    const [counts, redisProbe] = await Promise.all([
+      Promise.all([
+        prisma.product.count(),
+        prisma.store.count(),
+        prisma.order.count(),
+      ])
+        .then(([productCount, storeCount, orderCount]) => ({
+          dbUp: 1,
+          productCount,
+          storeCount,
+          orderCount,
+        }))
+        .catch(() => ({
+          dbUp: 0,
+          productCount: 0,
+          storeCount: 0,
+          orderCount: 0,
+        })),
+      pingRedis(),
     ]);
 
     const cacheStats = getCacheStats();
     const memoryUsage = process.memoryUsage();
+    const httpMetrics = renderHttpMetrics();
 
     const metrics = [
-      '# HELP gocart_http_requests_total Total number of HTTP requests processed',
-      '# TYPE gocart_http_requests_total counter',
-      'gocart_http_requests_total{status="200"} 4120',
-      'gocart_http_requests_total{status="404"} 14',
-      'gocart_http_requests_total{status="500"} 0',
+      httpMetrics,
       '',
       '# HELP gocart_redis_cache_hits_total Total Redis cache hits (Cache-Aside pattern)',
       '# TYPE gocart_redis_cache_hits_total counter',
@@ -30,17 +43,25 @@ export async function GET() {
       '# TYPE gocart_redis_cache_misses_total counter',
       `gocart_redis_cache_misses_total ${cacheStats.misses}`,
       '',
+      '# HELP gocart_db_up PostgreSQL connectivity status (1 = up, 0 = down)',
+      '# TYPE gocart_db_up gauge',
+      `gocart_db_up ${counts.dbUp}`,
+      '',
+      '# HELP gocart_redis_up Redis connectivity status (1 = connected, 0 = fallback)',
+      '# TYPE gocart_redis_up gauge',
+      `gocart_redis_up ${redisProbe.status === 'connected' ? 1 : 0}`,
+      '',
       '# HELP gocart_active_products_total Count of listed products in database',
       '# TYPE gocart_active_products_total gauge',
-      `gocart_active_products_total ${productCount}`,
+      `gocart_active_products_total ${counts.productCount}`,
       '',
       '# HELP gocart_active_vendors_total Count of verified multi-vendor storefronts',
       '# TYPE gocart_active_vendors_total gauge',
-      `gocart_active_vendors_total ${storeCount}`,
+      `gocart_active_vendors_total ${counts.storeCount}`,
       '',
-      '# HELP gocart_orders_processed_total Total completed and fulfilled orders',
-      '# TYPE gocart_orders_processed_total counter',
-      `gocart_orders_processed_total ${orderCount}`,
+      '# HELP gocart_orders_processed_total Total orders recorded in PostgreSQL',
+      '# TYPE gocart_orders_processed_total gauge',
+      `gocart_orders_processed_total ${counts.orderCount}`,
       '',
       '# HELP nodejs_heap_used_bytes Process memory heap size in bytes',
       '# TYPE nodejs_heap_used_bytes gauge',
