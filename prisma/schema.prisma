@@ -32,6 +32,7 @@ model Product {
     images      String[]
     category    String
     inStock     Boolean  @default(true)
+    stock       Int      @default(50)
     storeId     String
     createdAt   DateTime @default(now())
     updatedAt   DateTime @updatedAt
@@ -40,6 +41,10 @@ model Product {
     store      Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
     orderItems OrderItem[]
     rating     Rating[]
+
+    @@index([category, createdAt(sort: Desc)])
+    @@index([storeId])
+    @@index([name])
 }
 
 enum OrderStatus {
@@ -74,6 +79,9 @@ model Order {
     user    User    @relation("BuyerRelation", fields: [userId], references: [id])
     store   Store   @relation(fields: [storeId], references: [id])
     address Address @relation(fields: [addressId], references: [id])
+
+    @@index([userId, createdAt(sort: Desc)])
+    @@index([storeId, createdAt(sort: Desc)])
 }
 
 // Required for creating an OrderItem: orderId, productId, quantity, price

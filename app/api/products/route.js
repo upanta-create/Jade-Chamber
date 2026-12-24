@@ -125,7 +125,7 @@ export async function POST(request) {
     }
 
     const body = await request.json();
-    const { name, description, mrp, price, images, category, inStock } = body || {};
+    const { name, description, mrp, price, images, category, inStock, stock } = body || {};
     let storeId = auth.user?.storeId || body?.storeId;
 
     if (!name || price === undefined || price === null || Number.isNaN(Number(price))) {
@@ -158,6 +158,7 @@ export async function POST(request) {
             : ['https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800'],
         category: category || 'Electronics',
         inStock: inStock !== undefined ? Boolean(inStock) : true,
+        stock: stock !== undefined ? Math.max(0, parseInt(stock, 10) || 0) : 50,
         storeId,
       },
     });
@@ -193,7 +194,7 @@ export async function PUT(request) {
     }
 
     const body = await request.json();
-    const { id, name, description, mrp, price, images, category, inStock } = body || {};
+    const { id, name, description, mrp, price, images, category, inStock, stock } = body || {};
 
     if (!id) {
       return respond({ success: false, error: 'Product id is required for update' }, { status: 400 });
@@ -216,6 +217,7 @@ export async function PUT(request) {
     if (images !== undefined) updateData.images = Array.isArray(images) ? images : [images];
     if (category !== undefined) updateData.category = category;
     if (inStock !== undefined) updateData.inStock = Boolean(inStock);
+    if (stock !== undefined) updateData.stock = Math.max(0, parseInt(stock, 10) || 0);
 
     const updated = await prisma.product.update({
       where: { id },

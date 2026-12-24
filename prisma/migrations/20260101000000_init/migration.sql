@@ -25,6 +25,7 @@ CREATE TABLE "Product" (
     "images" TEXT[],
     "category" TEXT NOT NULL,
     "inStock" BOOLEAN NOT NULL DEFAULT true,
+    "stock" INTEGER NOT NULL DEFAULT 50,
     "storeId" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -129,6 +130,8 @@ CREATE INDEX "Product_category_createdAt_idx" ON "Product"("category", "createdA
 
 -- CreateIndex
 CREATE INDEX "Product_storeId_idx" ON "Product"("storeId");
+
+CREATE INDEX "Product_name_idx" ON "Product"("name");
 
 -- CreateIndex
 CREATE INDEX "Order_userId_createdAt_idx" ON "Order"("userId", "createdAt" DESC);
