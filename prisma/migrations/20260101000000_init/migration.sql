@@ -1,5 +1,11 @@
+-- Enable pg_trgm extension for fast ILIKE '%query%' (contains) searches
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 -- CreateEnum
 CREATE TYPE "OrderStatus" AS ENUM ('ORDER_PLACED', 'PROCESSING', 'SHIPPED', 'DELIVERED');
+
+-- Enable pg_trgm extension for fast ILIKE '%query%' (contains) searches
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- CreateEnum
 CREATE TYPE "PaymentMethod" AS ENUM ('COD', 'STRIPE');
@@ -132,6 +138,10 @@ CREATE INDEX "Product_category_createdAt_idx" ON "Product"("category", "createdA
 CREATE INDEX "Product_storeId_idx" ON "Product"("storeId");
 
 CREATE INDEX "Product_name_idx" ON "Product"("name");
+
+CREATE INDEX "Product_name_trgm_idx" ON "Product" USING GIN ("name" gin_trgm_ops);
+
+CREATE INDEX "Product_description_trgm_idx" ON "Product" USING GIN ("description" gin_trgm_ops);
 
 -- CreateIndex
 CREATE INDEX "Order_userId_createdAt_idx" ON "Order"("userId", "createdAt" DESC);
